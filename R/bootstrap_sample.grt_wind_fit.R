@@ -17,6 +17,8 @@
 #' interval. Defaults to 0.05 (95\% confidence interval).
 #' @param n_cores Number of cores that the program would use to run the bootstrapping, by default
 #' it uses all available cores minus one.
+#' @param method Confidence interval method, either \code{"percentile"} (default)
+#' or \code{"normal"}. Passed to \code{confidence_interval}.
 #' @param ... Additional arguments passed to methods.
 #' 
 #' @return An object of class "\code{model_samples}" including all samples and confidence intervals.
@@ -25,7 +27,15 @@
 #' to build confidence intervals. Each sample of parameters is obtained by sampling random data
 #' from the fitted model, fitting a GRT-wIND model to that generated data using \code{grt_wind_fit},
 #' and storing the resulting parameter estimates. Confidence intervals are obtained through the function
-#' \code{confidence_interval}, which uses a simple percentile method.
+#' \code{confidence_interval}, using the requested method and the original fitted
+#' parameters. The method changes only interval calculation, not sampling or fitting.
+#' All bootstrap parameter replicates are retained in \code{samples}; original
+#' estimates are retained in the first row of \code{cis}. Save the result with
+#' \code{saveRDS} and reload with \code{readRDS} to recompute intervals without refitting.
+#' RNG states are not recorded automatically. For provenance, save \code{.Random.seed}
+#' after \code{set.seed} and before sampling, together with \code{RNGkind()} and
+#' \code{sessionInfo()}. A parent RNG state alone does not reproduce parallel worker
+#' streams; retaining the samples permits exact interval recomputation.
 #' 
 #' @references
 #' 
@@ -56,7 +66,12 @@ bootstrap_sample <- function(x, ...) UseMethod("bootstrap_sample")
 
 
 #' @export
-bootstrap_sample.grt_wind_fit <- function(x, N_rows, N = 1000, alpha = 0.05, n_cores = 0, ...){
+bootstrap_sample.grt_wind_fit <- function(x, N_rows, N = 1000, alpha = 0.05, n_cores = 0, ...,
+                                          method = c("percentile", "normal")){
+  method <- match.arg(method)
+  if (method == "normal" && (!is.numeric(N) || length(N) != 1L || !is.finite(N) || N < 2)) {
+    stop("Normal intervals require at least two bootstrap replicates")
+  }
   fitted_model <- x
   # code by Sanaz Hosseini
   if (length(N) != 1 || is.na(N) || N < 1) {
@@ -79,7 +94,7 @@ bootstrap_sample.grt_wind_fit <- function(x, N_rows, N = 1000, alpha = 0.05, n_c
   # Run serially if requested to avoid parallel backend issues
   if (n_cores == 1) {
     result <- bsample(fitted_model = fitted_model, N_rows = N_rows, N = N)
-    result_ci <- confidence_interval(result, mle_pars = fitted_model$fullpars, alpha = alpha)
+    result_ci <- confidence_interval(result, mle_pars = fitted_model$fullpars, alpha = alpha, method = method)
     final_output <- list(samples = result, cis = result_ci)
     class(final_output) <- "model_samples"
     return(final_output)
@@ -173,7 +188,7 @@ bootstrap_sample.grt_wind_fit <- function(x, N_rows, N = 1000, alpha = 0.05, n_c
   paramether <- append(paramether1, paramether2)
   colnames(result) <- paramether
   
-  result_ci <- confidence_interval(result, mle_pars=fitted_model$fullpars, alpha=alpha)
+  result_ci <- confidence_interval(result, mle_pars=fitted_model$fullpars, alpha=alpha, method=method)
   
   final_output <- list(samples=result, cis=result_ci) # return the result matrix as output 
   

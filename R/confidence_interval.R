@@ -2,21 +2,35 @@
 #'
 #' Takes as input a NxK matrix of parameter samples, with K parameters in columns and N 
 #' samples in rows and, for each column, it computes a (1-alpha)\% two-sided confidence interval 
-#' for that parameter using a percentile method.
+#' for that parameter using a percentile or normal-approximation method.
 #' 
 #' @param input_matrix The NxK input matrix, composed of N rows of K parameter vectors.
 #' @param mle_pars Optional vector of parameter estimates associated with each
 #' selected column. If omitted, estimates are computed from \code{input_matrix}
-#' as column means (or the scalar mean for a vector input).
+#' as column means (or the scalar mean for a vector input) for percentile intervals.
+#' Required for normal intervals: named estimates are matched to selected column names
+#' (names must be unique); otherwise a full-length vector follows the original column
+#' order, or a shorter vector must follow the selected column order.
 #' @param col_selection An optional vector of column indexes (e.g., \code{c(1,2,3,7:20)})
 #' or column names (e.g., \code{c("A1B1_mean_A","A2B1_mean_B")}) for which the confidence interval
 #' will be computed. If not provided, confidence intervals for all parameters are reported.
 #' @param alpha Error probability parameter used to create (1-alpha)*100\% two-sided confidence
 #' interval. Defaults to 0.05 (95\% confidence interval).
+#' @param method Interval method: \code{"percentile"} (default) or \code{"normal"}.
 #' @return A matrix including maximum likelihood estimates of each selected parameter, plus
 #' lower and upper limits of the confidence interval.
 #' 
-#' @details The percentile method is used to calculate confidence intervals from a set of samples.
+#' @details Percentile intervals use the alpha/2 and 1-alpha/2 sample quantiles
+#' and are not guaranteed to contain the original estimate. Normal intervals use
+#' the original estimate plus or minus \code{stats::qnorm(1-alpha/2)} times
+#' the bootstrap standard error, computed with \code{stats::sd}. They require at
+#' least two finite bootstrap replicates, finite numeric estimates, and 0 < alpha < 1.
+#' The normal approximation assumes an approximately normal sampling distribution
+#' and negligible bias, with bootstrap variability representing sampling uncertainty.
+#' It is not automatically preferable to percentile intervals, particularly for
+#' skewed distributions or parameters near a boundary. No bias correction is used.
+#' Validation of these requirements applies to the normal method; percentile behavior
+#' is retained for compatibility.
 #' For more details, see Carpenter and Bithell (2000).
 #' 
 #' @references 
@@ -32,10 +46,30 @@
 #' 
 #' #calculating 95\% confidence interval for all data
 #' ci_data <- confidence_interval(data, alpha=0.05)
+#' samples <- cbind(a = c(1, 2, 3, 4), b = c(4, 6, 8, 10))
+#' estimates <- c(a = 2, b = 6)
+#' confidence_interval(samples, estimates)
+#' confidence_interval(samples, estimates, method = "normal")
 #' 
 #' 
 #' @export
-confidence_interval <- function(input_matrix, mle_pars = NULL, col_selection = NULL, alpha = 0.05){
+confidence_interval <- function(input_matrix, mle_pars = NULL, col_selection = NULL, alpha = 0.05,
+                                method = c("percentile", "normal")){
+  method <- match.arg(method)
+  if (method == "normal") {
+    if (!is.numeric(input_matrix) || !(is.null(dim(input_matrix)) || is.matrix(input_matrix))) {
+      stop("'input_matrix' must be a numeric vector or matrix for normal intervals")
+    }
+    if (!is.numeric(alpha) || length(alpha) != 1L || !is.finite(alpha) || alpha <= 0 || alpha >= 1) {
+      stop("'alpha' must be a finite number strictly between 0 and 1")
+    }
+    if (is.null(mle_pars)) {
+      stop("'mle_pars' must be supplied explicitly for normal intervals")
+    }
+    if (!is.numeric(mle_pars) || !is.null(dim(mle_pars)) || any(!is.finite(mle_pars))) {
+      stop("'mle_pars' must be a finite numeric vector for normal intervals")
+    }
+  }
   cn <- NULL
   
   if (is.null(dim(input_matrix))) {
@@ -56,10 +90,50 @@ confidence_interval <- function(input_matrix, mle_pars = NULL, col_selection = N
     }
   }
   
+  if (method == "normal") {
+    # Resolve the selection once, so full-length estimates follow the same order.
+    indices <- tryCatch(seq_len(ncol(input_matrix))[col_selection], error = function(e) NULL)
+    if (is.character(col_selection)) indices <- match(col_selection, colnames(input_matrix))
+    if (!length(indices) || anyNA(indices) || any(indices < 1L | indices > ncol(input_matrix))) {
+      stop("'col_selection' must select existing columns for normal intervals")
+    }
+    if (!length(mle_pars) || !(length(mle_pars) %in% c(ncol(input_matrix), length(indices)))) {
+      stop("'mle_pars' must have one estimate per input column or per selected column")
+    }
+    selected_names <- colnames(input_matrix)[indices]
+    if (!is.null(names(mle_pars)) && !is.null(selected_names)) {
+      if (anyNA(names(mle_pars)) || any(names(mle_pars) == "") || anyDuplicated(names(mle_pars)) ||
+          anyDuplicated(colnames(input_matrix)) || anyNA(match(selected_names, names(mle_pars)))) {
+        stop("Names of 'mle_pars' must uniquely identify every selected parameter")
+      }
+      mle_pars <- mle_pars[match(selected_names, names(mle_pars))]
+    } else if (length(mle_pars) == ncol(input_matrix)) {
+      mle_pars <- mle_pars[indices]
+    } else if (length(mle_pars) != length(indices)) {
+      stop("'mle_pars' must have one estimate per input column or per selected column")
+    }
+    col_selection <- indices
+  }
   input_matrix <- input_matrix[, col_selection, drop = FALSE]
   
   # deal with case of a single vector
-  if (is.vector(input_matrix) || (is.matrix(input_matrix) && ncol(input_matrix) == 1)) {
+  if (method == "normal") {
+    if (nrow(input_matrix) < 2L) {
+      stop("Normal intervals require at least two bootstrap replicates")
+    }
+    if (any(!is.finite(input_matrix))) {
+      stop("Selected bootstrap samples must contain only finite values for normal intervals")
+    }
+    mle <- mle_pars
+    se <- apply(input_matrix, 2, stats::sd)
+    margin <- stats::qnorm(1 - alpha / 2) * se
+    ci_low <- mle - margin
+    ci_high <- mle + margin
+    if (any(!is.finite(c(ci_low, ci_high)))) {
+      stop("Normal confidence limits are not finite; check 'alpha' and parameter scales")
+    }
+    if (is.null(cn) && ncol(input_matrix) == 1L) cn <- "parameter"
+  } else if (is.vector(input_matrix) || (is.matrix(input_matrix) && ncol(input_matrix) == 1)) {
     vec <- as.vector(input_matrix)
     # get parameter estimates and bounds of the confidence interval
     mle <- if (is.null(mle_pars)) mean(vec) else mle_pars

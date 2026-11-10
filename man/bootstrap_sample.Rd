@@ -16,6 +16,7 @@ length-4 vector, or a list with one entry per participant.
 \item \code{N}: number of bootstrap samples (default \code{1000}).
 \item \code{alpha}: error probability used for two-sided confidence intervals
 (default \code{0.05}).
+\item \code{method}: \code{"percentile"} (default) or \code{"normal"}; passed to \code{confidence_interval}.
 \item \code{n_cores}: number of cores to use; \code{0} means auto-detect.
 }
 }
@@ -34,7 +35,15 @@ and returns bootstrap confidence intervals.
 \details{
 This procedure uses parametric bootstrap sampling from a fitted GRT-wIND model.
 Each bootstrap sample is obtained by simulating data from the fitted model,
-refitting the model, and storing estimated parameters.
+refitting the model, and storing estimated parameters. The interval method changes
+only interval calculation, not sampling or fitting. Normal intervals use the original
+fitted parameters. See \code{\link{confidence_interval}} for assumptions.
+All parameter replicates are retained in \code{samples}, with original estimates in
+the first row of \code{cis}. Save with \code{saveRDS} and reload with \code{readRDS}
+to recompute intervals without refitting. RNG states are not recorded automatically.
+For provenance, save \code{.Random.seed} after \code{set.seed} and before sampling,
+plus \code{RNGkind()} and \code{sessionInfo()}. A parent RNG state alone does not
+reproduce parallel worker streams; saved samples permit exact interval recomputation.
 }
 \examples{
 # Create list with confusion matrices.

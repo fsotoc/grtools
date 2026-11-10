@@ -56,8 +56,39 @@ bootstrap_samples$cis
 Confidence intervals can also be computed directly from a sample matrix using:
 
 ```R
-confidence_interval(input_matrix, alpha = 0.05)
+confidence_interval(input_matrix, alpha = 0.05) # percentile (default)
+confidence_interval(input_matrix, mle_pars = fitted_model$fullpars, method = "normal")
 ```
+
+Request normal intervals directly with
+`bootstrap_sample(fitted_model, N_rows = lapply(cmats, rowSums), N = 100, n_cores = 1, method = "normal")`.
+This changes only the interval calculation. Percentile intervals use bootstrap
+quantiles and need not contain the original estimate. Normal intervals use the
+original estimate plus or minus `qnorm(1-alpha/2) * sd(samples)`; they assume an
+approximately normal sampling distribution and negligible bias. They are not
+necessarily preferable for skewed distributions or parameters near boundaries.
+
+All bootstrap parameter samples and original estimates are already retained, so
+save and reload results to change intervals without repeating model estimation:
+
+```R
+saveRDS(bootstrap_samples, "bootstrap-results.rds")
+saved <- readRDS("bootstrap-results.rds")
+confidence_interval(saved$samples, mle_pars = saved$cis[1, ], method = "normal")
+
+# Small standalone example using a saved matrix
+samples <- cbind(a = c(1, 2, 3, 4), b = c(4, 6, 8, 10))
+saveRDS(samples, "bootstrap-matrix.rds")
+samples <- readRDS("bootstrap-matrix.rds")
+estimates <- c(a = 2, b = 6) # original fit, not bootstrap means
+confidence_interval(samples, estimates)
+confidence_interval(samples, estimates, alpha = 0.01, method = "normal")
+```
+
+RNG state is not automatically recorded. For provenance, call `set.seed()` and
+save `.Random.seed`, `RNGkind()`, and `sessionInfo()` before bootstrap sampling.
+A parent seed alone does not reproduce parallel worker streams. Retaining the
+actual samples allows exact interval recomputation regardless of the backend.
 
 ### SvA and SvM curves for GRTapas
 For fitted GRTapas models:
@@ -72,8 +103,18 @@ sva_curve(fitted_model, bootstrap_samples, curve = "SvM")
 # Individual-level SvA or SvM
 sva_curve(fitted_model, bootstrap_samples, sub = 1)
 sva_curve(fitted_model, bootstrap_samples, sub = 1, curve = "SvM")
+
+# Normal pointwise bands, using the same bootstrap samples
+sva_curve(fitted_model, bootstrap_samples, method = "normal")
+sva_curve(fitted_model, bootstrap_samples, sub = 1, curve = "SvM", method = "normal")
 ```
 
+The curve's `method` is selected independently of `bootstrap_sample()` and defaults
+to `"percentile"`. Normal bands are centered on the original fitted conditional
+sensitivity at each curve point, using the bootstrap standard deviation of that
+quantity. These are pointwise intervals, not simultaneous coverage of the whole
+curve. Changing the method reuses the samples and leaves the fitted curve and
+horizontal axis unchanged.
 
 References
 ----------

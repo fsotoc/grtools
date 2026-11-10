@@ -1,8 +1,9 @@
 # Individual SvA curve helper used by sva_curve.grt_wind_fit
 sva_curve_ind <- function(fitted_model, bootstrap_samples, sub, curve = c("SvA", "SvM"),
                           stim_level = c(1, 2), alpha = 0.05, log_scale = FALSE,
-                          range_fact = 3) {
+                          range_fact = 3, method = c("percentile", "normal")) {
   curve <- match.arg(curve)
+  method <- match.arg(method)
   if (any(fitted_model$restrictions == "r3x2")) {
     model_type <- 2
   } else {
@@ -31,9 +32,10 @@ sva_curve_ind <- function(fitted_model, bootstrap_samples, sub, curve = c("SvA",
     for (s in seq_len(nrow(bootstrap_samples$samples))) {
       rlna_ind_edf[s] <- sva_d_prime_cond_ind(y_steps[i], bootstrap_samples$samples[s, ], sub, model_type)
     }
-    ci <- stats::quantile(rlna_ind_edf, c(alpha / 2, 1 - alpha / 2))
-    dlow[i] <- ci[1]
-    dhigh[i] <- ci[2]
+    ci <- confidence_interval(rlna_ind_edf, mle_pars = d_vector[i],
+                              alpha = alpha, method = method)
+    dlow[i] <- ci[2, 1]
+    dhigh[i] <- ci[3, 1]
   }
 
   dmin <- min(dlow)

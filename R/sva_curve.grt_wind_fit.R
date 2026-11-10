@@ -21,9 +21,24 @@
 #' @param alpha Error probability used to compute two-sided confidence intervals.
 #' @param log_scale Logical flag used only for \code{curve = "SvM"}. If
 #'   \code{TRUE}, plots the x-axis on a log2 scale.
+#' @param method Confidence band method: \code{"percentile"} (default) or
+#'   \code{"normal"}. Selected independently of the method used by
+#'   \code{bootstrap_sample}.
 #' @param ... Additional arguments passed to methods.
 #'
 #' @details
+#' Bands are pointwise intervals for conditional sensitivity at each curve point,
+#' not simultaneous confidence bands for the entire curve. Both methods reuse
+#' \code{bootstrap_samples$samples}; no models are refitted. Percentile bands use
+#' quantiles of bootstrap conditional sensitivities and need not contain the fitted
+#' curve. Normal bands use the original model's conditional sensitivity plus or
+#' minus \code{stats::qnorm(1-alpha/2)} times the standard deviation of bootstrap
+#' conditional sensitivities at that point. They assume approximately normal
+#' sampling distributions and negligible bias, and are not always preferable to
+#' percentile bands. See \code{\link{confidence_interval}} for validation requirements.
+#' The choice applies to both SvA and SvM, for group and participant curves;
+#' it does not change the fitted curve or the horizontal axis.
+#'
 #' Reference: Pournaghdali, A., Schwartz, B. L., Hays, J., \& Soto, F. A.
 #' (2023). Sensitivity vs. awareness curve: A novel model-based analysis to
 #' uncover the processes underlying nonconscious perception. \emph{Psychonomic
@@ -37,6 +52,8 @@
 #' # boot <- bootstrap_sample(fitted_model, N_rows = lapply(cmats, rowSums), N = 50, n_cores = 1)
 #' # sva_curve(fitted_model, boot)       # group-level curve
 #' # sva_curve(fitted_model, boot, sub=1)  # participant-level curve
+#' # sva_curve(fitted_model, boot, method = "normal")
+#' # sva_curve(fitted_model, boot, sub = 1, curve = "SvM", method = "normal")
 #'
 #' @export
 sva_curve <- function(x, ...) UseMethod("sva_curve")
@@ -44,9 +61,10 @@ sva_curve <- function(x, ...) UseMethod("sva_curve")
 #' @export
 sva_curve.grt_wind_fit <- function(x, bootstrap_samples, sub = "group", curve = c("SvA", "SvM"),
                                    stim_level = c(1, 2), range_fact = 3, alpha = 0.05,
-                                   log_scale = FALSE, ...) {
+                                   log_scale = FALSE, ..., method = c("percentile", "normal")) {
   fitted_model <- x
   curve <- match.arg(curve)
+  method <- match.arg(method)
 
   if (!any(fitted_model$restrictions == "GRTapas")) {
     stop("Function sva_curve requires a GRTapas model")
@@ -68,7 +86,8 @@ sva_curve.grt_wind_fit <- function(x, bootstrap_samples, sub = "group", curve = 
       stim_level = stim_level,
       alpha = alpha,
       log_scale = log_scale,
-      range_fact = range_fact
+      range_fact = range_fact,
+      method = method
     )
     return(invisible(NULL))
   }
@@ -96,9 +115,10 @@ sva_curve.grt_wind_fit <- function(x, bootstrap_samples, sub = "group", curve = 
       rlna_edf[s] <- sva_d_prime_cond(y_steps[i], bootstrap_samples$samples[s, ])
     }
 
-    ci <- stats::quantile(rlna_edf, c(alpha / 2, 1 - alpha / 2))
-    dlow[i] <- ci[1]
-    dhigh[i] <- ci[2]
+    ci <- confidence_interval(rlna_edf, mle_pars = d_vector[i],
+                              alpha = alpha, method = method)
+    dlow[i] <- ci[2, 1]
+    dhigh[i] <- ci[3, 1]
   }
 
   dmin <- min(dlow)

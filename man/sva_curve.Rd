@@ -26,6 +26,8 @@ sensitivity-versus-metacognition logic.
 the SvA curve (default \code{3}).
 \item \code{alpha}: error probability used for two-sided confidence intervals
 (default \code{0.05}).
+\item \code{method}: confidence band method, \code{"percentile"} (default)
+or \code{"normal"}, independent of the method used by \code{bootstrap_sample}.
 \item \code{log_scale}: logical flag used only when \code{curve = "SvM"}; if
 \code{TRUE}, the x-axis is plotted on log2 scale.
 }
@@ -43,4 +45,20 @@ for conditional sensitivity.
 If \code{sub = "group"}, the group model SvA curve is plotted. If \code{sub}
 is a participant index, the function delegates to \code{sva_curve_ind} and
 plots that participant's curve using the selected \code{curve} mode.
+Bands are pointwise intervals for conditional sensitivity, not simultaneous bands
+for the entire curve. Both methods reuse \code{bootstrap_samples$samples} without
+refitting. Percentile bands use bootstrap conditional sensitivity quantiles and
+need not contain the fitted curve. Normal bands use the original fitted conditional
+sensitivity plus or minus \code{stats::qnorm(1-alpha/2)} times the standard deviation
+of bootstrap conditional sensitivities at each point. They assume approximately
+normal sampling distributions and negligible bias, and are not always preferable.
+See \code{\link{confidence_interval}} for validation requirements. The method applies
+to both SvA and SvM, for group and participant curves, and does not change the
+fitted curve or horizontal axis.
+}
+\examples{
+# Reuse previously obtained bootstrap samples:
+# sva_curve(fitted_model, boot) # percentile bands
+# sva_curve(fitted_model, boot, method = "normal")
+# sva_curve(fitted_model, boot, sub = 1, curve = "SvM", method = "normal")
 }
